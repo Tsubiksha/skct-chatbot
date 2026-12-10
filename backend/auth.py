@@ -79,7 +79,18 @@ async def get_current_user(token: Optional[str] = Depends(oauth2_scheme)) -> Dic
     # Convert Row or Dict to standard dict and exclude password
     user_dict = dict(user)
     user_dict.pop("hashed_password", None)
+    user_dict["role"] = user_dict.get("role") or "user"
     return user_dict
+
+
+async def get_current_admin(current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
+    """Require an authenticated administrator account."""
+    if current_user.get("role") != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator access is required for this operation.",
+        )
+    return current_user
 
 def verify_mock_google_token(credential: str) -> Dict[str, Any]:
     """

@@ -9,13 +9,16 @@ import logging
 import threading
 import time
 import uuid
-from typing import Optional
+from typing import Optional, Dict, Any
 
-from fastapi import APIRouter, BackgroundTasks
+
+from fastapi import APIRouter, BackgroundTasks, Depends
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from backend.app.graph_sqlite.db import table_count, fetchall
+from backend.auth import get_current_admin
+from backend.app.config import settings
+from backend.app.graph_sqlite.db import DB_PATH, table_count, fetchall
 from backend.app.graph_sqlite.init_db import init_db
 from backend.app.graph_sqlite.web_scraper import scrape_website
 from backend.app.graph_sqlite.website_entity_extractor import extract_website_entities
@@ -135,7 +138,7 @@ def _run_scrape_job(job_id: str, max_pages: int, max_depth: int,
 # ── Routes ────────────────────────────────────────────────────────────────────
 
 @router.post("/init")
-def api_init_db():
+def api_init_db(current_admin: Dict[str, Any] = Depends(get_current_admin)):
     """Initialize the Graph RAG SQLite database (creates tables if not exists)."""
     try:
         result = init_db()
@@ -146,7 +149,10 @@ def api_init_db():
 
 
 @router.post("/scrape-website")
-def api_scrape_website(body: ScrapeRequest = None):
+def api_scrape_website(
+    body: ScrapeRequest = None,
+    current_admin: Dict[str, Any] = Depends(get_current_admin),
+):
     """
     Launch a background scrape job.
     Returns immediately with a job_id.
@@ -180,7 +186,7 @@ def api_scrape_website(body: ScrapeRequest = None):
 
 
 @router.get("/job/{job_id}")
-def api_job_status(job_id: str):
+def api_job_status(job_id: str, current_admin: Dict[str, Any] = Depends(get_current_admin)):
     """Check status of a background scrape job."""
     job = _jobs.get(job_id)
     if not job:
@@ -189,14 +195,14 @@ def api_job_status(job_id: str):
 
 
 @router.get("/jobs")
-def api_all_jobs():
+def api_all_jobs(current_admin: Dict[str, Any] = Depends(get_current_admin)):
     """List all scrape jobs (most recent first)."""
     jobs_list = sorted(_jobs.values(), key=lambda j: j.get("started_at", 0), reverse=True)
     return _ok({"jobs": jobs_list[:20]})
 
 
 @router.post("/build-graph")
-def api_build_graph():
+def api_build_graph(current_admin: Dict[str, Any] = Depends(get_current_admin)):
     """Extract entities and relationships from scraped pages (website-only graph)."""
     try:
         result = extract_website_entities()
@@ -210,7 +216,7 @@ def api_build_graph():
 
 
 @router.post("/rebuild-fts")
-def api_rebuild_fts():
+def api_rebuild_fts(current_admin: Dict[str, Any] = Depends(get_current_admin)):
     """Rebuild FTS5 index from existing website_chunks table."""
     try:
         count = rebuild_fts()
@@ -222,7 +228,10 @@ def api_rebuild_fts():
 
 
 @router.post("/reindex")
-def api_reindex(body: ReindexRequest = None):
+def api_reindex(
+    body: ReindexRequest = None,
+    current_admin: Dict[str, Any] = Depends(get_current_admin),
+):
     """
     Launch a full background reindex pipeline (same as scrape-website with clear_first=True).
     Returns a job_id immediately.
@@ -234,11 +243,14 @@ def api_reindex(body: ReindexRequest = None):
         max_depth=3,
         clear_first=body.clear_data,
     )
-    return api_scrape_website(scrape_body)
+    return api_scrape_website(scrape_body, current_admin=current_admin)
 
 
 @router.post("/chat")
-def api_graph_chat(body: GraphChatRequest):
+def api_graph_chat(
+    body: GraphChatRequest,
+    current_admin: Dict[str, Any] = Depends(get_current_admin),
+):
     """Website-based Graph RAG chat: retrieve context from SKCT website, generate answer."""
     if not body.message or not body.message.strip():
         _fail("Message cannot be empty.", 400)
@@ -256,7 +268,10 @@ def api_graph_chat(body: GraphChatRequest):
 
 
 @router.post("/chat/stream")
-def api_graph_chat_stream(body: GraphChatRequest):
+def api_graph_chat_stream(
+    body: GraphChatRequest,
+    current_admin: Dict[str, Any] = Depends(get_current_admin),
+):
     """Streaming plain-text endpoint for Graph RAG chat."""
     if not body.message or not body.message.strip():
         _fail("Message cannot be empty.", 400)
@@ -276,7 +291,7 @@ def api_graph_chat_stream(body: GraphChatRequest):
 
 
 @router.get("/stats")
-def api_stats():
+def api_stats(current_admin: Dict[str, Any] = Depends(get_current_admin)):
     """Return row counts and FTS status."""
     fts = fts_status()
     return _ok({
@@ -292,8 +307,12 @@ def api_stats():
 
 
 @router.get("/website-search")
-def api_website_search(query: str, limit: int = 5,
-                        page_type: Optional[str] = None):
+def api_website_search(
+    query: str,
+    limit: int = 5,
+    page_type: Optional[str] = None,
+    current_admin: Dict[str, Any] = Depends(get_current_admin),
+):
     """FTS5 search over scraped SKCT website content."""
     if not query or not query.strip():
         _fail("query parameter is required.", 400)
@@ -302,7 +321,10 @@ def api_website_search(query: str, limit: int = 5,
 
 
 @router.get("/scraped-pages")
-def api_scraped_pages(limit: int = 30):
+def api_scraped_pages(
+    limit: int = 30,
+    current_admin: Dict[str, Any] = Depends(get_current_admin),
+):
     """List recently scraped pages."""
     rows = fetchall(
         "SELECT title, url, page_type, scraped_at FROM scraped_pages "
@@ -313,15 +335,122 @@ def api_scraped_pages(limit: int = 30):
 
 
 @router.get("/related")
-def api_related_entities(entity_name: str, limit: int = 20):
+def api_related_entities(
+    entity_name: str,
+    limit: int = 20,
+    current_admin: Dict[str, Any] = Depends(get_current_admin),
+):
     """Graph relationships for a named entity."""
     if not entity_name:
         _fail("entity_name is required.", 400)
     return _ok(get_related_entities(entity_name, limit=limit))
 
 
+@router.get("/graph")
+def api_full_graph(
+    limit_entities: int = 120,
+    limit_edges: int = 200,
+    current_admin: Dict[str, Any] = Depends(get_current_admin),
+):
+    """Return real entities and relationships from SQLite knowledge graph for visualization."""
+    try:
+        entities = fetchall(
+            "SELECT id, name, entity_type, source_type, metadata_json "
+            "FROM entities ORDER BY id ASC LIMIT ?",
+            (limit_entities,),
+        )
+        relationships = fetchall(
+            """SELECT rel.id,
+                      rel.source_entity_id,
+                      e_src.name AS source_name,
+                      e_src.entity_type AS source_type,
+                      rel.relation_type,
+                      rel.target_entity_id,
+                      e_tgt.name AS target_name,
+                      e_tgt.entity_type AS target_type,
+                      rel.properties_json
+               FROM relationships rel
+               JOIN entities e_src ON e_src.id = rel.source_entity_id
+               JOIN entities e_tgt ON e_tgt.id = rel.target_entity_id
+               ORDER BY rel.id ASC
+               LIMIT ?""",
+            (limit_edges,),
+        )
+        return _ok({
+            "entities": [dict(r) for r in entities],
+            "relationships": [dict(r) for r in relationships],
+            "total_entities": table_count("entities"),
+            "total_relationships": table_count("relationships"),
+        })
+    except Exception as e:
+        logger.warning(f"graph query error: {e}")
+        return _ok({
+            "entities": [],
+            "relationships": [],
+            "total_entities": 0,
+            "total_relationships": 0,
+        })
+
+
+@router.get("/system-status")
+def api_system_status(current_admin: Dict[str, Any] = Depends(get_current_admin)):
+    """Return real, non-fabricated health status for SQLite, FTS5, ChromaDB, and Ollama."""
+    import requests as _requests
+
+    fts = fts_status()
+    pages_count = table_count("scraped_pages")
+    chunks_count = table_count("website_chunks")
+    entities_count = table_count("entities")
+    rels_count = table_count("relationships")
+
+    # Check Ollama live
+    ollama_status = "offline"
+    ollama_models = []
+    try:
+        resp = _requests.get(f"{settings.OLLAMA_BASE_URL}/api/tags", timeout=2)
+        if resp.ok:
+            data = resp.json()
+            ollama_models = [m.get("name") for m in data.get("models", []) if m.get("name")]
+            ollama_status = "online"
+        else:
+            ollama_status = f"error ({resp.status_code})"
+    except Exception:
+        ollama_status = "offline"
+
+    # Check ChromaDB directory on disk without mutating
+    chroma_dir = settings.CHROMA_DB_DIR
+    chroma_status = "not-initialized"
+    if chroma_dir.exists() and any(chroma_dir.iterdir()):
+        chroma_status = "initialized"
+
+    # Latest active job if any
+    active_jobs = [j for j in _jobs.values() if j.get("status") in ("queued", "running")]
+    latest_job = active_jobs[0] if active_jobs else None
+
+    return _ok({
+        "backend": "online",
+        "sqlite": "active" if pages_count >= 0 else "unavailable",
+        "fts5": "enabled" if fts.get("fts5_available") else "unavailable",
+        "knowledge_graph": "active" if entities_count > 0 else "empty",
+        "chroma": chroma_status,
+        "ollama": ollama_status,
+        "ollama_model": settings.OLLAMA_LLM_MODEL,
+        "ollama_available_models": ollama_models,
+        "database_empty": pages_count == 0 and entities_count == 0,
+        "ingestion_pending": bool(active_jobs),
+        "db_path": str(DB_PATH),
+        "counts": {
+            "scraped_pages": pages_count,
+            "website_chunks": chunks_count,
+            "entities": entities_count,
+            "relationships": rels_count,
+        },
+        "active_job": latest_job,
+    })
+
+
 @router.get("/logs")
-def api_logs(limit: int = 20):
+def api_logs(limit: int = 20, current_admin: Dict[str, Any] = Depends(get_current_admin)):
     """Return latest ingestion logs."""
     rows = fetchall(
         "SELECT source_type, source_name, status, message, rows_inserted, rows_skipped, created_at "
@@ -332,7 +461,7 @@ def api_logs(limit: int = 20):
 
 
 @router.delete("/clear")
-def api_clear_data():
+def api_clear_data(current_admin: Dict[str, Any] = Depends(get_current_admin)):
     """Clear all scraped/graph data (keeps schema intact)."""
     try:
         _clear_website_tables()

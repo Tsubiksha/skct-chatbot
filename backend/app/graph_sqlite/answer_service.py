@@ -164,6 +164,7 @@ def answer_graph_question(question: str, session_id: str | None = None) -> dict:
         return {
             "answer": direct_answer,
             "sources": sources,
+            "graph_context": graph_ctx.get("relationships", []),
             "retrieval_meta": {
                 "chunks_used": len(chunks),
                 "primary_intent": primary_type,
@@ -186,6 +187,7 @@ def answer_graph_question(question: str, session_id: str | None = None) -> dict:
     return {
         "answer": answer_text,
         "sources": sources,
+        "graph_context": graph_ctx.get("relationships", []),
         "retrieval_meta": {
             "chunks_used": len(chunks),
             "primary_intent": primary_type,
@@ -1188,6 +1190,7 @@ def _extract_sources(chunks: list[dict]) -> list[dict]:
                 "url":       url,
                 "page_type": chunk.get("page_type") or "general",
                 "score":     round(chunk.get("final_score", chunk.get("relevance_score", 0)), 3),
+                "snippet":   (chunk.get("chunk_text") or "")[:360],
             })
     return sources[:8]
 
