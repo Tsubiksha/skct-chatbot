@@ -33,8 +33,22 @@ app.add_middleware(
 )
 
 # ── Initialize user/chat database (auth + conversations + messages) ──────────
-from backend.database import init_db as init_user_db
+from backend.database import init_db as init_user_db, count_admins, get_user_by_email, create_user
+from backend.auth import get_password_hash
 init_user_db()
+
+# Optional environment-based initial admin bootstrap (no hardcoded credentials)
+import os
+_env_admin_email = os.environ.get("SKCT_ADMIN_EMAIL", "").strip()
+_env_admin_password = os.environ.get("SKCT_ADMIN_PASSWORD", "").strip()
+if _env_admin_email and _env_admin_password and count_admins() == 0:
+    if not get_user_by_email(_env_admin_email):
+        create_user(
+            username=os.environ.get("SKCT_ADMIN_USERNAME", "skct_admin"),
+            email=_env_admin_email,
+            hashed_password=get_password_hash(_env_admin_password),
+            role="admin",
+        )
 
 # ── Initialize Graph RAG SQLite database ────────────────────────────────────
 from backend.app.graph_sqlite.init_db import init_db as init_graph_rag_db

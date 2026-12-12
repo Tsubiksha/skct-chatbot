@@ -1,380 +1,749 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import ReactFlow, {
   Background,
   Controls,
   Handle,
   MiniMap,
   Position,
+  ReactFlowProvider,
   useEdgesState,
-  useNodesState
+  useNodesState,
+  useReactFlow,
 } from "reactflow";
 import "reactflow/dist/style.css";
 import {
+  AlertTriangle,
   ArrowLeft,
   BookOpen,
   BriefcaseBusiness,
   Building2,
+  Calendar,
+  Eye,
+  FileText,
   GraduationCap,
-  Library,
+  Loader2,
+  LogOut,
+  Maximize2,
+  Minimize2,
   Network,
+  RefreshCw,
   Search,
-  UsersRound
+  Users,
 } from "lucide-react";
-import { getGraphData, getGraphStats } from "../lib/api";
+import {
+  adminLogout,
+  getFullGraph,
+  getGraphStats,
+  getSystemStatus,
+  isAdminAuthenticated,
+} from "../lib/api";
+import BrandLogo from "../components/common/BrandLogo";
+import { EmptyState, ErrorState, LoadingSkeleton } from "../components/common/StateViews";
 
-const categories = [
+const CATEGORY_CONFIG = [
   {
-    id: "cse",
-    label: "CSE Department",
-    icon: BookOpen,
-    color: "#2563eb",
-    bg: "bg-blue-50",
-    text: "text-blue-700",
-    keywords: ["cse", "computer", "science", "software", "ai", "ml", "cyber", "iot"],
-    children: ["Faculty", "Courses", "Labs", "Placements"]
-  },
-  {
-    id: "ece",
-    label: "ECE Department",
+    id: "all",
+    label: "All Entities",
     icon: Network,
-    color: "#16a34a",
-    bg: "bg-emerald-50",
-    text: "text-emerald-700",
-    keywords: ["ece", "electronics", "communication", "signal", "antenna"],
-    children: ["Faculty", "Courses", "Labs", "Research"]
+    color: "#133293",
   },
   {
-    id: "placements",
-    label: "Placement Cell",
-    icon: BriefcaseBusiness,
-    color: "#ca8a04",
-    bg: "bg-amber-50",
-    text: "text-amber-700",
-    keywords: ["placement", "placements", "recruiter", "company", "training", "salary"],
-    children: ["Recruiters", "Training", "Packages", "Career Services"]
-  },
-  {
-    id: "admissions",
-    label: "Admissions",
-    icon: GraduationCap,
-    color: "#9333ea",
-    bg: "bg-purple-50",
-    text: "text-purple-700",
-    keywords: ["admission", "admissions", "tnea", "counselling", "cutoff", "intake"],
-    children: ["TNEA Code", "Cutoff", "Programmes", "Contact"]
-  },
-  {
-    id: "campus",
-    label: "Campus Life",
+    id: "department",
+    label: "Departments",
     icon: Building2,
-    color: "#dc2626",
-    bg: "bg-red-50",
-    text: "text-red-700",
-    keywords: ["campus", "hostel", "library", "sports", "facility", "facilities", "transport"],
-    children: ["Hostel", "Library", "Sports", "Facilities"]
-  }
+    color: "#133293",
+    match: ["department", "dept", "college", "centre", "cell", "research"],
+  },
+  {
+    id: "faculty",
+    label: "Faculty",
+    icon: Users,
+    color: "#17214D",
+    match: ["faculty", "person", "principal", "hod", "professor", "staff"],
+  },
+  {
+    id: "course",
+    label: "Courses",
+    icon: GraduationCap,
+    color: "#0440B7",
+    match: ["course", "program", "programme", "degree", "subject", "regulation", "rule", "academiccalendar"],
+  },
+  {
+    id: "company",
+    label: "Companies",
+    icon: BriefcaseBusiness,
+    color: "#EA3323",
+    match: ["company", "recruiter", "organization", "industry", "placement", "training"],
+  },
+  {
+    id: "event",
+    label: "Events",
+    icon: Calendar,
+    color: "#0F766E",
+    match: ["event", "workshop", "seminar", "symposium", "activity"],
+  },
+  {
+    id: "page",
+    label: "Pages & Facts",
+    icon: FileText,
+    color: "#475569",
+    match: ["page", "contact", "email", "phone", "address", "code"],
+  },
 ];
 
-function KnowledgeNode({ data }) {
+// Explicitly labeled demonstration sample ONLY shown when admin clicks "Preview Demonstration Graph"
+const DEMO_GRAPH = {
+  entities: [
+    { id: "demo-skct", name: "SKCT Institution (Demo)", entity_type: "College" },
+    { id: "demo-cse", name: "CSE Department (Demo)", entity_type: "Department" },
+    { id: "demo-aids", name: "AI & DS Department (Demo)", entity_type: "Department" },
+    { id: "demo-ece", name: "ECE Department (Demo)", entity_type: "Department" },
+    { id: "demo-be-cse", name: "B.E. CSE (Demo)", entity_type: "Course" },
+    { id: "demo-btech-aids", name: "B.Tech AI & DS (Demo)", entity_type: "Course" },
+    { id: "demo-faculty", name: "Faculty Coordinator (Demo)", entity_type: "Faculty" },
+    { id: "demo-recruiter", name: "Campus Recruiter (Demo)", entity_type: "Recruiter" },
+    { id: "demo-event", name: "Technical Symposium (Demo)", entity_type: "Event" },
+  ],
+  relationships: [
+    { id: "de-1", source_entity_id: "demo-skct", target_entity_id: "demo-cse", relation_type: "HAS_DEPARTMENT" },
+    { id: "de-2", source_entity_id: "demo-skct", target_entity_id: "demo-aids", relation_type: "HAS_DEPARTMENT" },
+    { id: "de-3", source_entity_id: "demo-skct", target_entity_id: "demo-ece", relation_type: "HAS_DEPARTMENT" },
+    { id: "de-4", source_entity_id: "demo-cse", target_entity_id: "demo-be-cse", relation_type: "OFFERS_COURSE" },
+    { id: "de-5", source_entity_id: "demo-aids", target_entity_id: "demo-btech-aids", relation_type: "OFFERS_COURSE" },
+    { id: "de-6", source_entity_id: "demo-cse", target_entity_id: "demo-faculty", relation_type: "HAS_FACULTY" },
+    { id: "de-7", source_entity_id: "demo-skct", target_entity_id: "demo-recruiter", relation_type: "PLACES_AT" },
+    { id: "de-8", source_entity_id: "demo-aids", target_entity_id: "demo-event", relation_type: "HOSTS_EVENT" },
+  ],
+};
+
+function classifyEntity(entityType = "") {
+  const lower = String(entityType).toLowerCase();
+  for (const cat of CATEGORY_CONFIG) {
+    if (cat.match && cat.match.some((kw) => lower.includes(kw))) {
+      return cat;
+    }
+  }
+  return {
+    id: "page",
+    label: entityType || "Entity",
+    color: "#475569",
+  };
+}
+
+function KnowledgeNode({ data, selected }) {
   return (
-    <div className="min-w-[150px] rounded-lg border bg-white px-4 py-3 text-center shadow-sm transition hover:-translate-y-0.5 hover:shadow-md" style={{ borderColor: data.color }}>
+    <div
+      className={`min-w-[160px] max-w-[230px] rounded-xl border bg-white px-3.5 py-2.5 text-left shadow-sm transition ${
+        selected ? "ring-2 ring-skct-primary shadow-elevated" : "hover:shadow-md"
+      }`}
+      style={{ borderColor: selected ? "#133293" : "#e2e8f0" }}
+    >
       <Handle type="target" position={Position.Top} className="!h-2 !w-2 !bg-slate-400" />
-      <div className="mx-auto mb-2 h-2 w-10 rounded-full" style={{ backgroundColor: data.color }} />
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{data.type}</div>
-      <div className="mt-1 text-sm font-semibold leading-snug text-slate-950">{data.label}</div>
+      <div className="flex items-center gap-2">
+        <span
+          className="h-2.5 w-2.5 shrink-0 rounded-full"
+          style={{ backgroundColor: data.color }}
+        />
+        <span className="truncate text-[10px] font-bold uppercase tracking-wider text-slate-500">
+          {data.entityType}
+        </span>
+      </div>
+      <div className="mt-1 line-clamp-2 text-xs font-bold leading-snug text-skct-navy">
+        {data.label}
+      </div>
       <Handle type="source" position={Position.Bottom} className="!h-2 !w-2 !bg-slate-400" />
     </div>
   );
 }
 
-function buildCategoryGraph(category, graphData) {
-  const allNodes = graphData?.nodes || [];
-  const allEdges = graphData?.edges || [];
-  const keywordRegex = new RegExp(category.keywords.join("|"), "i");
+const MAX_VISIBLE_NODES = 60;
 
-  const matchedNodes = allNodes.filter((node) => {
-    const label = node.data?.label || "";
-    const type = node.data?.type || "";
-    return keywordRegex.test(`${label} ${type}`);
+function layoutGraph(entities, relationships, activeCategory, searchQuery) {
+  const q = searchQuery.trim().toLowerCase();
+
+  const filteredEntities = entities.filter((ent) => {
+    const cat = classifyEntity(ent.entity_type);
+    const matchesCategory = activeCategory === "all" || cat.id === activeCategory;
+    const matchesQuery =
+      !q ||
+      (ent.name || "").toLowerCase().includes(q) ||
+      (ent.entity_type || "").toLowerCase().includes(q);
+    return matchesCategory && matchesQuery;
   });
 
-  if (matchedNodes.length > 0) {
-    const matchedIds = new Set(matchedNodes.map((node) => node.id));
-    const relatedEdges = allEdges.filter((edge) => matchedIds.has(edge.source) || matchedIds.has(edge.target)).slice(0, 16);
-    const relatedIds = new Set(matchedIds);
-    relatedEdges.forEach((edge) => {
-      relatedIds.add(edge.source);
-      relatedIds.add(edge.target);
-    });
+  const cappedEntities = filteredEntities.slice(0, MAX_VISIBLE_NODES);
+  const visibleIds = new Set(cappedEntities.map((e) => String(e.id)));
 
-    const nodes = allNodes
-      .filter((node) => relatedIds.has(node.id))
-      .slice(0, 20)
-      .map((node, index) => ({
-        ...node,
-        type: "knowledge",
-        position: node.position || {
-          x: 120 + (index % 4) * 210,
-          y: 90 + Math.floor(index / 4) * 150
-        },
-        data: {
-          ...node.data,
-          color: node.data?.color || category.color
-        }
-      }));
-
+  const cols = Math.max(3, Math.ceil(Math.sqrt(cappedEntities.length)));
+  const nodes = cappedEntities.map((ent, idx) => {
+    const cat = classifyEntity(ent.entity_type);
+    let parsedMeta = null;
+    if (ent.metadata_json) {
+      try {
+        parsedMeta = JSON.parse(ent.metadata_json);
+      } catch {
+        parsedMeta = null;
+      }
+    }
     return {
-      nodes,
-      edges: relatedEdges.map((edge) => ({
-        ...edge,
-        animated: true,
-        style: { stroke: category.color, strokeWidth: 1.8 },
-        labelStyle: { fontSize: 11, fill: "#475569" }
-      }))
+      id: String(ent.id),
+      type: "knowledge",
+      position: {
+        x: 60 + (idx % cols) * 250,
+        y: 60 + Math.floor(idx / cols) * 145,
+      },
+      data: {
+        label: ent.name,
+        entityType: ent.entity_type || "Entity",
+        sourceType: ent.source_type || "",
+        metadata: parsedMeta,
+        color: cat.color,
+      },
     };
-  }
+  });
 
-  const centerId = `${category.id}-root`;
-  const nodes = [
-    {
-      id: centerId,
-      type: "knowledge",
-      position: { x: 360, y: 60 },
-      data: { label: category.label, type: "Category", color: category.color }
-    },
-    ...category.children.map((child, index) => ({
-      id: `${category.id}-${child.toLowerCase().replace(/\s+/g, "-")}`,
-      type: "knowledge",
-      position: { x: 90 + index * 190, y: 270 },
-      data: { label: child, type: "Node", color: category.color }
-    }))
-  ];
+  const edges = relationships
+    .filter(
+      (rel) =>
+        visibleIds.has(String(rel.source_entity_id)) &&
+        visibleIds.has(String(rel.target_entity_id))
+    )
+    .slice(0, 120)
+    .map((rel, idx) => ({
+      id: `edge-${rel.id || idx}`,
+      source: String(rel.source_entity_id),
+      target: String(rel.target_entity_id),
+      label: rel.relation_type || "related",
+      animated: false,
+      style: { stroke: "#94a3b8", strokeWidth: 1.5 },
+      labelStyle: { fontSize: 10, fontWeight: 600, fill: "#17214D" },
+      labelBgStyle: { fill: "#ffffff", fillOpacity: 0.9 },
+    }));
 
-  const edges = nodes.slice(1).map((node) => ({
-    id: `${centerId}-${node.id}`,
-    source: centerId,
-    target: node.id,
-    animated: true,
-    label: "contains",
-    style: { stroke: category.color, strokeWidth: 1.8 },
-    labelStyle: { fontSize: 11, fill: "#475569" }
-  }));
+  return { nodes, edges, totalMatching: filteredEntities.length };
+}
 
-  return { nodes, edges };
+function GraphCanvas({
+  nodes,
+  edges,
+  onNodesChange,
+  onEdgesChange,
+  onNodeClick,
+  nodeTypes,
+  isFullscreen,
+  onToggleFullscreen,
+}) {
+  const { fitView } = useReactFlow();
+
+  useEffect(() => {
+    if (nodes.length > 0) {
+      const t = setTimeout(() => fitView({ padding: 0.18, duration: 250 }), 60);
+      return () => clearTimeout(t);
+    }
+  }, [nodes, fitView]);
+
+  return (
+    <div className="relative h-full w-full">
+      <ReactFlow
+        nodes={nodes}
+        edges={edges}
+        onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
+        onNodeClick={onNodeClick}
+        nodeTypes={nodeTypes}
+        fitView
+        minZoom={0.2}
+        maxZoom={1.8}
+      >
+        <Background color="#e2e8f0" gap={20} size={1} />
+        <Controls className="!border-slate-200 !bg-white !shadow-sm" />
+        <MiniMap
+          nodeColor={(node) => node.data?.color || "#133293"}
+          maskColor="rgba(245, 247, 251, 0.78)"
+        />
+      </ReactFlow>
+
+      <div className="absolute right-3 top-3 z-10 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => fitView({ padding: 0.18, duration: 250 })}
+          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-skct-navy shadow-sm hover:bg-slate-50"
+        >
+          Fit View
+        </button>
+        <button
+          type="button"
+          onClick={onToggleFullscreen}
+          aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+          className="grid h-8 w-8 place-items-center rounded-lg border border-slate-200 bg-white text-skct-navy shadow-sm hover:bg-slate-50"
+        >
+          {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+        </button>
+      </div>
+    </div>
+  );
 }
 
 export default function GraphVisualizer() {
   const navigate = useNavigate();
-  const [graphData, setGraphData] = useState({ nodes: [], edges: [] });
+  const containerRef = useRef(null);
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [rawGraph, setRawGraph] = useState({
+    entities: [],
+    relationships: [],
+    total_entities: 0,
+    total_relationships: 0,
+  });
   const [stats, setStats] = useState(null);
-  const [selectedCategory, setSelectedCategory] = useState(null);
-  const [selectedNode, setSelectedNode] = useState(null);
+  const [sysStatus, setSysStatus] = useState(null);
+  const [isDemoMode, setIsDemoMode] = useState(false);
+
+  const [activeCategory, setActiveCategory] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [selectedNode, setSelectedNode] = useState(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState([]);
 
   const nodeTypes = useMemo(() => ({ knowledge: KnowledgeNode }), []);
 
+  const loadGraphData = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const [graphRes, statsRes, statusRes] = await Promise.all([
+        getFullGraph(150, 250),
+        getGraphStats(),
+        getSystemStatus(),
+      ]);
+      setRawGraph(graphRes || { entities: [], relationships: [] });
+      setStats(statsRes || null);
+      setSysStatus(statusRes || null);
+      if ((graphRes?.entities || []).length > 0) {
+        setIsDemoMode(false);
+      }
+    } catch (err) {
+      setError(err.message || "Unable to reach the backend GraphRAG service.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
-    const token = localStorage.getItem("skct_token");
-    if (!token) {
-      navigate("/login");
+    if (!isAdminAuthenticated()) {
+      navigate("/admin/login", { replace: true });
       return;
     }
-    loadGraph();
-  }, [navigate]);
+    loadGraphData();
+  }, [loadGraphData, navigate]);
 
-  useEffect(() => {
-    if (!selectedCategory) return;
-    const nextGraph = buildCategoryGraph(selectedCategory, graphData);
-    setNodes(nextGraph.nodes);
-    setEdges(nextGraph.edges);
-    setSelectedNode(null);
-  }, [selectedCategory, graphData, setNodes, setEdges]);
+  const activeSource = isDemoMode ? DEMO_GRAPH : rawGraph;
 
-  const loadGraph = async () => {
-    const [graphResult, statsResult] = await Promise.allSettled([getGraphData(), getGraphStats()]);
-    if (graphResult.status === "fulfilled") {
-      setGraphData({
-        nodes: graphResult.value.nodes || [],
-        edges: graphResult.value.edges || []
-      });
-    }
-    if (statsResult.status === "fulfilled") {
-      setStats(statsResult.value);
-    }
-  };
+  const { totalMatching } = useMemo(() => {
+    const layout = layoutGraph(
+      activeSource.entities || [],
+      activeSource.relationships || [],
+      activeCategory,
+      searchQuery
+    );
+    setNodes(layout.nodes);
+    setEdges(layout.edges);
+    return { totalMatching: layout.totalMatching };
+  }, [activeSource, activeCategory, searchQuery, setNodes, setEdges]);
 
-  const filteredCategories = categories.filter((category) =>
-    category.label.toLowerCase().includes(searchQuery.toLowerCase())
-  );
-
-  const onNodeClick = useCallback((event, node) => {
+  const onNodeClick = useCallback((_, node) => {
     setSelectedNode(node);
   }, []);
 
-  const nodeConnections = useMemo(() => {
+  const toggleFullscreen = () => {
+    if (!document.fullscreenElement) {
+      containerRef.current?.requestFullscreen?.().catch(() => {});
+      setIsFullscreen(true);
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+      setIsFullscreen(false);
+    }
+  };
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
+
+  const selectedConnections = useMemo(() => {
     if (!selectedNode) return [];
     return edges
-      .filter((edge) => edge.source === selectedNode.id || edge.target === selectedNode.id)
-      .map((edge) => {
-        const otherId = edge.source === selectedNode.id ? edge.target : edge.source;
-        const otherNode = nodes.find((node) => node.id === otherId);
+      .filter((e) => e.source === selectedNode.id || e.target === selectedNode.id)
+      .map((e) => {
+        const isOutgoing = e.source === selectedNode.id;
+        const otherId = isOutgoing ? e.target : e.source;
+        const other = nodes.find((n) => n.id === otherId);
         return {
-          label: edge.label || "related",
-          target: otherNode?.data?.label || otherId
+          direction: isOutgoing ? "outgoing" : "incoming",
+          relation: e.label,
+          otherLabel: other?.data?.label || otherId,
         };
       });
-  }, [selectedNode, edges, nodes]);
+  }, [edges, nodes, selectedNode]);
+
+  const hasBackendEntities = (rawGraph.entities || []).length > 0;
+  const ingestionPending = Boolean(sysStatus?.ingestion_pending);
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-950">
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 px-4 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
+    <div className="min-h-screen bg-skct-surface text-slate-900">
+      {/* Admin Header */}
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-3">
+            <Link
+              to="/admin/dashboard"
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-slate-200 text-slate-600 transition hover:bg-slate-100 hover:text-skct-navy"
+              aria-label="Back to Admin Dashboard"
+            >
+              <ArrowLeft size={17} />
+            </Link>
+            <BrandLogo to="/" variant="light" compact subtitle="Admin · Knowledge Graph" />
+          </div>
+
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => navigate("/chat")}
-              className="grid h-9 w-9 place-items-center rounded-lg text-slate-600 transition hover:bg-slate-100 hover:text-slate-950"
-              aria-label="Back to chat"
+              onClick={loadGraphData}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-skct-navy transition hover:bg-slate-50"
             >
-              <ArrowLeft size={18} />
+              <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
+              <span className="hidden sm:inline">Refresh</span>
             </button>
-            <div>
-              <h1 className="text-sm font-semibold text-slate-950">SKCT Knowledge Graph</h1>
-              <p className="text-xs text-slate-500">Explore departments, admissions, placements, and campus life</p>
-            </div>
-          </div>
-          <div className="relative hidden w-full max-w-xs sm:block">
-            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="Search graph categories..."
-              className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-50"
-            />
+            <Link
+              to="/admin/dashboard"
+              className="rounded-lg bg-skct-primary px-3.5 py-2 text-xs font-bold text-white transition hover:bg-skct-royal"
+            >
+              System Dashboard
+            </Link>
+            <button
+              type="button"
+              onClick={() => {
+                adminLogout();
+                navigate("/admin/login");
+              }}
+              aria-label="Sign out admin"
+              title="Sign out"
+              className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 text-slate-600 hover:bg-red-50 hover:text-skct-crimson"
+            >
+              <LogOut size={15} />
+            </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-8">
-        <section>
-          <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+      <main className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6">
+        {/* Top Metrics & Filter Bar */}
+        <section className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-card">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div>
-              <h2 className="text-2xl font-semibold tracking-tight">Choose a knowledge area</h2>
-              <p className="mt-1 text-sm text-slate-600">Select a card to open an interactive graph view with clickable nodes.</p>
+              <h1 className="text-xl font-bold text-skct-navy sm:text-2xl">
+                SKCT Campus Knowledge Graph
+              </h1>
+              <p className="mt-1 text-xs text-slate-600 sm:text-sm">
+                Administrator &amp; academic demonstration view of extracted entities and
+                relationships in SQLite.
+              </p>
             </div>
-            {stats && (
-              <div className="flex gap-2 text-xs text-slate-600">
-                <span className="rounded-full border border-slate-200 bg-white px-3 py-1">{stats.entities ?? 0} nodes</span>
-                <span className="rounded-full border border-slate-200 bg-white px-3 py-1">{stats.relationships ?? 0} links</span>
-              </div>
-            )}
+
+            <div className="flex flex-wrap gap-2 text-xs">
+              <span className="rounded-lg border border-slate-200 bg-skct-surface px-3 py-1.5 font-semibold text-skct-navy">
+                {stats?.entities ?? rawGraph.total_entities ?? 0} Entities
+              </span>
+              <span className="rounded-lg border border-slate-200 bg-skct-surface px-3 py-1.5 font-semibold text-skct-navy">
+                {stats?.relationships ?? rawGraph.total_relationships ?? 0} Relationships
+              </span>
+              <span className="rounded-lg border border-slate-200 bg-skct-surface px-3 py-1.5 font-semibold text-skct-navy">
+                {stats?.scraped_pages ?? 0} Indexed Pages
+              </span>
+            </div>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-            {filteredCategories.map((category) => {
-              const Icon = category.icon;
-              const isActive = selectedCategory?.id === category.id;
-              return (
-                <button
-                  key={category.id}
-                  type="button"
-                  onClick={() => setSelectedCategory(category)}
-                  className={`group rounded-lg border bg-white p-4 text-left shadow-sm transition hover:-translate-y-1 hover:border-slate-300 hover:shadow-md ${
-                    isActive ? "border-blue-300 ring-4 ring-blue-50" : "border-slate-200"
-                  }`}
-                >
-                  <div className={`grid h-11 w-11 place-items-center rounded-lg ${category.bg} ${category.text}`}>
-                    <Icon size={21} />
-                  </div>
-                  <div className="mt-4 text-sm font-semibold text-slate-950">{category.label}</div>
-                  <div className="mt-2 text-xs leading-5 text-slate-500">{category.children.join(" • ")}</div>
-                </button>
-              );
-            })}
+          <div className="flex flex-col gap-3 border-t border-slate-100 pt-4 md:flex-row md:items-center md:justify-between">
+            <div className="flex flex-wrap gap-1.5">
+              {CATEGORY_CONFIG.map((cat) => {
+                const Icon = cat.icon;
+                const active = activeCategory === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveCategory(cat.id);
+                      setSelectedNode(null);
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                      active
+                        ? "border-skct-primary bg-skct-primary text-white"
+                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    <Icon size={13} />
+                    {cat.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="relative w-full md:w-64">
+              <Search
+                size={14}
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+              />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Filter entities by name..."
+                aria-label="Filter graph entities"
+                className="h-9 w-full rounded-lg border border-slate-300 bg-white pl-8 pr-3 text-xs text-slate-900 outline-none focus:border-skct-primary focus:ring-2 focus:ring-skct-primary/20"
+              />
+            </div>
           </div>
         </section>
 
-        <section className="mt-7 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
-          {!selectedCategory ? (
-            <div className="grid min-h-[460px] place-items-center px-6 text-center">
-              <div>
-                <div className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-slate-100 text-slate-600">
-                  <Library size={24} />
-                </div>
-                <h3 className="mt-4 text-lg font-semibold">Select a category to explore</h3>
-                <p className="mt-2 max-w-md text-sm leading-6 text-slate-600">
-                  The graph panel stays separate from chat, so conversations remain clean while knowledge exploration gets its own focused space.
-                </p>
-              </div>
+        {error && (
+          <ErrorState
+            title="Backend Graph Service Unavailable"
+            message={error}
+            onRetry={loadGraphData}
+          />
+        )}
+
+        {ingestionPending && (
+          <div className="flex items-center gap-2.5 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs font-semibold text-skct-navy">
+            <Loader2 size={15} className="animate-spin text-skct-primary" />
+            <span>
+              Website scraping / graph extraction is currently in progress. Click Refresh
+              once the job completes.
+            </span>
+          </div>
+        )}
+
+        {isDemoMode && (
+          <div
+            role="status"
+            className="flex flex-col gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div className="flex items-center gap-2">
+              <AlertTriangle size={16} className="shrink-0 text-amber-700" />
+              <span>
+                <strong>Demonstration Preview Mode:</strong> Displaying sample structural
+                nodes for layout demonstration only — not live scraped college data.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsDemoMode(false)}
+              className="self-start rounded-lg border border-amber-400 bg-white px-3 py-1 font-semibold text-amber-900 hover:bg-amber-100 sm:self-auto"
+            >
+              Exit Demo Mode
+            </button>
+          </div>
+        )}
+
+        {/* Graph Canvas + Inspector */}
+        <section
+          ref={containerRef}
+          className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-card"
+        >
+          {loading ? (
+            <div className="p-8">
+              <LoadingSkeleton lines={6} />
+            </div>
+          ) : error && !isDemoMode ? (
+            <div className="p-8">
+              <EmptyState
+                icon={BookOpen}
+                title="Unable to reach backend database"
+                description="Start the FastAPI backend on port 8000 and click Refresh to inspect the knowledge graph."
+                action={
+                  <div className="flex flex-wrap justify-center gap-3">
+                    <button
+                      type="button"
+                      onClick={loadGraphData}
+                      className="rounded-lg bg-skct-primary px-4 py-2 text-xs font-bold text-white"
+                    >
+                      Retry Connection
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsDemoMode(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-skct-navy hover:bg-slate-50"
+                    >
+                      <Eye size={14} />
+                      Preview Demonstration Graph
+                    </button>
+                  </div>
+                }
+              />
+            </div>
+          ) : !hasBackendEntities && !isDemoMode ? (
+            <div className="p-8">
+              <EmptyState
+                icon={BookOpen}
+                title="Knowledge graph database is currently empty"
+                description={`SQLite database (${sysStatus?.db_path || "data/graph_rag.db"}) has 0 scraped pages and 0 extracted entities. Run "Scrape skct.edu.in" and "Build Knowledge Graph" in the Admin Dashboard to populate live SKCT entities.`}
+                action={
+                  <div className="flex flex-wrap justify-center gap-3">
+                    <Link
+                      to="/admin/dashboard"
+                      className="rounded-lg bg-skct-primary px-4 py-2 text-xs font-bold text-white hover:bg-skct-royal"
+                    >
+                      Open Admin Dashboard
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => setIsDemoMode(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-skct-navy hover:bg-slate-50"
+                    >
+                      <Eye size={14} />
+                      Preview Demonstration Graph
+                    </button>
+                  </div>
+                }
+              />
+            </div>
+          ) : nodes.length === 0 ? (
+            <div className="p-8">
+              <EmptyState
+                icon={Search}
+                title="No matching entities"
+                description="Try clearing your search filter or switching back to All Entities."
+                action={
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveCategory("all");
+                      setSearchQuery("");
+                    }}
+                    className="rounded-lg bg-skct-primary px-4 py-2 text-xs font-bold text-white"
+                  >
+                    Reset Filters
+                  </button>
+                }
+              />
             </div>
           ) : (
-            <div className="grid min-h-[560px] lg:grid-cols-[minmax(0,1fr)_300px]">
-              <div className="relative h-[560px] border-b border-slate-200 lg:border-b-0 lg:border-r">
-                <ReactFlow
-                  nodes={nodes}
-                  edges={edges}
-                  onNodesChange={onNodesChange}
-                  onEdgesChange={onEdgesChange}
-                  onNodeClick={onNodeClick}
-                  nodeTypes={nodeTypes}
-                  fitView
-                  minZoom={0.25}
-                  maxZoom={1.8}
-                >
-                  <Background color="#e2e8f0" gap={18} size={1} />
-                  <Controls className="!border-slate-200 !bg-white !shadow-sm [&>button]:!border-slate-100 [&>button]:!bg-white [&>button]:!fill-slate-700 hover:[&>button]:!bg-slate-50" />
-                  <MiniMap nodeColor={(node) => node.data?.color || "#64748b"} maskColor="rgba(248, 250, 252, 0.72)" />
-                </ReactFlow>
+            <div className="grid min-h-[540px] lg:grid-cols-[minmax(0,1fr)_310px]">
+              <div className="h-[460px] border-b border-slate-200 lg:h-[600px] lg:border-b-0 lg:border-r">
+                <ReactFlowProvider>
+                  <GraphCanvas
+                    nodes={nodes}
+                    edges={edges}
+                    onNodesChange={onNodesChange}
+                    onEdgesChange={onEdgesChange}
+                    onNodeClick={onNodeClick}
+                    nodeTypes={nodeTypes}
+                    isFullscreen={isFullscreen}
+                    onToggleFullscreen={toggleFullscreen}
+                  />
+                </ReactFlowProvider>
               </div>
 
-              <aside className="p-5">
-                <div className="flex items-center gap-3">
-                  <div className={`grid h-11 w-11 place-items-center rounded-lg ${selectedCategory.bg} ${selectedCategory.text}`}>
-                    <selectedCategory.icon size={21} />
+              {/* Inspector & Legend Sidebar */}
+              <aside className="flex flex-col gap-5 p-5">
+                <div>
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Visible Scope
                   </div>
-                  <div>
-                    <div className="text-sm font-semibold">{selectedCategory.label}</div>
-                    <div className="text-xs text-slate-500">{nodes.length} visible nodes</div>
+                  <p className="mt-1 text-xs text-slate-600">
+                    Showing <strong>{nodes.length}</strong> of{" "}
+                    <strong>{totalMatching}</strong> matching entities (capped at{" "}
+                    {MAX_VISIBLE_NODES} for smooth rendering).
+                  </p>
+                </div>
+
+                <div>
+                  <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Entity Legend
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    {CATEGORY_CONFIG.filter((c) => c.id !== "all").map((cat) => (
+                      <div key={cat.id} className="flex items-center gap-2">
+                        <span
+                          className="h-2.5 w-2.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: cat.color }}
+                        />
+                        <span className="text-slate-700">{cat.label}</span>
+                      </div>
+                    ))}
                   </div>
                 </div>
 
-                <div className="mt-6">
-                  <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Selected Node</div>
+                <div className="flex-1">
+                  <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Selected Entity
+                  </div>
                   {selectedNode ? (
-                    <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
-                      <div className="text-sm font-semibold text-slate-950">{selectedNode.data.label}</div>
-                      <div className="mt-1 text-xs text-slate-500">{selectedNode.data.type}</div>
-                      <div className="mt-4 space-y-2">
-                        {nodeConnections.length ? (
-                          nodeConnections.map((connection) => (
-                            <div key={`${connection.label}-${connection.target}`} className="rounded-md bg-white px-3 py-2 text-xs text-slate-600">
-                              <span className="font-medium text-slate-900">{connection.label}</span> → {connection.target}
-                            </div>
-                          ))
+                    <div className="rounded-xl border border-slate-200 bg-skct-surface/70 p-4">
+                      <span className="inline-block rounded bg-white px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-skct-primary ring-1 ring-slate-200">
+                        {selectedNode.data.entityType}
+                      </span>
+                      <h3 className="mt-2 break-words text-sm font-bold text-skct-navy">
+                        {selectedNode.data.label}
+                      </h3>
+                      {selectedNode.data.sourceType && (
+                        <div className="mt-1 text-[11px] text-slate-500">
+                          Source: {selectedNode.data.sourceType}
+                        </div>
+                      )}
+                      {selectedNode.data.metadata?.url && (
+                        <a
+                          href={selectedNode.data.metadata.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mt-1.5 block truncate text-[11px] font-semibold text-skct-primary underline"
+                        >
+                          {selectedNode.data.metadata.url}
+                        </a>
+                      )}
+
+                      <div className="mt-4">
+                        <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          Relationships ({selectedConnections.length})
+                        </div>
+                        {selectedConnections.length === 0 ? (
+                          <p className="text-xs text-slate-500">
+                            No visible relationships in the current filter.
+                          </p>
                         ) : (
-                          <p className="text-sm text-slate-500">No visible connected nodes.</p>
+                          <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                            {selectedConnections.map((conn, i) => (
+                              <div
+                                key={`${conn.relation}-${conn.otherLabel}-${i}`}
+                                className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs"
+                              >
+                                <span className="font-semibold text-skct-primary">
+                                  {conn.relation}
+                                </span>{" "}
+                                <span className="text-slate-400">
+                                  {conn.direction === "outgoing" ? "→" : "←"}
+                                </span>{" "}
+                                <span className="font-medium text-skct-navy">
+                                  {conn.otherLabel}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
                         )}
                       </div>
                     </div>
                   ) : (
-                    <p className="mt-3 rounded-lg border border-dashed border-slate-200 p-4 text-sm leading-6 text-slate-500">
-                      Click any node in the graph to inspect its connected faculty, courses, labs, placements, or related entities.
-                    </p>
+                    <div className="rounded-xl border border-dashed border-slate-200 bg-skct-surface/40 p-4 text-xs leading-relaxed text-slate-500">
+                      Click any entity node in the graph canvas to inspect its type,
+                      source metadata, and connected relationships.
+                    </div>
                   )}
-                </div>
-
-                <div className="mt-6">
-                  <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Included</div>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {selectedCategory.children.map((child) => (
-                      <span key={child} className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-600">
-                        {child}
-                      </span>
-                    ))}
-                  </div>
                 </div>
               </aside>
             </div>

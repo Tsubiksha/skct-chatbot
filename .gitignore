@@ -7,3 +7,16 @@ node_modules/
 dist/
 *.log
 .DS_Store
+
+# Additional security and local files
+.env.*
+!.env.example
+venv/
+*.db
+*.sqlite
+*.sqlite3
+chroma_db/
+*.pem
+*.key
+.cache/
+.pytest_cache/
